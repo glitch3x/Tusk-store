@@ -1,0 +1,15 @@
+[package]
+name = "agent_flow"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["agent-flow"]
+
+[dependencies]
+Sui = { git = "https://github.com/MystenLabs/sui.git", subdir = "crates/sui-framework/packages/sui-framework", rev = "framework/testnet" }
+
+[addresses]
+agent_flow = "0x0"
+
+[dev-addresses]
+agent_flow = "0xCAFE"

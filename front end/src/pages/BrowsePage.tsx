@@ -1,5 +1,14 @@
 import { useState, useEffect } from 'react';
-import { fetchListedAgents, OnChainAgent } from '../lib/contract';
+import { useSearchParams } from 'react-router-dom';
+import { useConnection } from '@solana/wallet-adapter-react';
+import {
+  AgentDeliveryMode,
+  fetchListedAgents,
+  getAgentDeliveryMode,
+  isVerifiedPublisher,
+  OnChainAgent,
+  SAMPLE_AGENTS,
+} from '../lib/contract';
 import { BadgeCheckIcon } from '../App';
 
 // ── Icons ────────────────────────────────────────────────────────────────────
@@ -33,56 +42,94 @@ const GlobeIcon = () => (
   </svg>
 );
 
-// ── Mock fallback data (shown while loading / if no on-chain agents yet) ─────
-const MOCK_AGENTS: OnChainAgent[] = [
-  { id: 'm1', name: 'SUI Agents', description: 'Premier AI agent launchpad on Sui. Create, customize, and tokenize AI agents with zero-code infrastructure.', imageUrl: 'https://api.dicebear.com/7.x/identicon/svg?seed=suiagents&backgroundColor=3b82f6', blobId: '', category: 'Development', creator: '0x0', txDigest: '', timestampMs: 0, totalRating: 245, reviewCount: 50, price: 'Free', websiteUrl: 'https://suia.io' },
-  { id: 'm2', name: 'WaterX AI', description: 'An AI-native trading engine built on Sui for automated DeFi market making and advanced arbitrage strategies.', imageUrl: 'https://api.dicebear.com/7.x/identicon/svg?seed=waterx&backgroundColor=06b6d4', blobId: '', category: 'Finance', creator: '0x0', txDigest: '', timestampMs: 0, totalRating: 576, reviewCount: 120, price: 'Free', websiteUrl: 'https://waterx.app' },
-  { id: 'm3', name: 'Swarm Network', description: 'Decentralized AI swarm intelligence designed for data verification, market monitoring, and intelligence gathering.', imageUrl: 'https://api.dicebear.com/7.x/identicon/svg?seed=swarm&backgroundColor=f59e0b', blobId: '', category: 'Data', creator: '0x0', txDigest: '', timestampMs: 0, totalRating: 920, reviewCount: 200, price: 'Free', websiteUrl: 'https://swarmnetwork.ai' },
-  { id: 'm4', name: 'Sentient AI', description: 'Advanced AI-driven chatbots and personal assistants optimizing scalability and on-chain interactions on the Sui network.', imageUrl: 'https://api.dicebear.com/7.x/identicon/svg?seed=sentient&backgroundColor=ef4444', blobId: '', category: 'Support', creator: '0x0', txDigest: '', timestampMs: 0, totalRating: 392, reviewCount: 80, price: 'Free', websiteUrl: 'https://sentient.ai' },
-];
-
 const CATEGORIES = ['All', 'Analytics', 'Development', 'Finance', 'Creative', 'Security', 'Research', 'Marketing', 'Support', 'Data', 'Health', 'Education'];
 
-export default function BrowsePage({ 
-  onInstall, 
-  onViewDetails 
-}: { 
+export default function BrowsePage({
+  initialSearch = '',
+  onInstall,
+  onViewDetails,
+  myReceipts = {},
+}: {
+  initialSearch?: string;
   onInstall: (a: OnChainAgent) => void;
   onViewDetails?: (a: OnChainAgent) => void;
+  myReceipts?: Record<string, string>;
 }) {
+  const { connection } = useConnection();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [agents, setAgents] = useState<OnChainAgent[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [category, setCategory] = useState('All');
-  const [sortBy, setSortBy] = useState<'Newest' | 'Highest Rated'>('Newest');
+  const [search, setSearch] = useState(searchParams.get('q') ?? initialSearch);
+  const [category, setCategory] = useState(searchParams.get('category') || 'All');
+  const [priceFilter, setPriceFilter] = useState<'All' | 'Free' | 'Paid'>(
+    (searchParams.get('price') as 'All' | 'Free' | 'Paid') || 'All',
+  );
+  const [modeFilter, setModeFilter] = useState<'All' | AgentDeliveryMode>(
+    (searchParams.get('mode') as 'All' | AgentDeliveryMode) || 'All',
+  );
+  const [sortBy, setSortBy] = useState<'Newest' | 'Highest Rated' | 'Most Reviewed'>('Newest');
   const [isGrid, setIsGrid] = useState(true);
 
   useEffect(() => {
-    setLoading(true);
-    fetchListedAgents()
-      .then((data) => {
-        setAgents(data.length > 0 ? data : MOCK_AGENTS as any);
-      })
-      .catch(() => setAgents(MOCK_AGENTS as any))
-      .finally(() => setLoading(false));
-  }, []);
-
-  const filtered = agents.filter((a) => {
-    const matchesCat = category === 'All' || a.category === category;
-    const q = search.toLowerCase();
-    const matchesSearch = a.name.toLowerCase().includes(q) ||
-      a.description.toLowerCase().includes(q) ||
-      a.category.toLowerCase().includes(q);
-    return matchesCat && matchesSearch;
-  }).sort((a, b) => {
-    if (sortBy === 'Highest Rated') {
-      const ratingA = a.reviewCount > 0 ? a.totalRating / a.reviewCount : 0;
-      const ratingB = b.reviewCount > 0 ? b.totalRating / b.reviewCount : 0;
-      return ratingB - ratingA;
-    } else {
-      return b.timestampMs - a.timestampMs;
+    const paramQ = searchParams.get('q');
+    if (paramQ !== null && paramQ !== search) {
+      setSearch(paramQ);
     }
-  });
+  }, [searchParams]);
+
+  const syncUrl = (
+    nextSearch: string,
+    nextCategory: string,
+    nextPrice: 'All' | 'Free' | 'Paid',
+    nextMode: 'All' | AgentDeliveryMode,
+  ) => {
+    const next = new URLSearchParams();
+    if (nextSearch.trim()) next.set('q', nextSearch.trim());
+    if (nextCategory !== 'All') next.set('category', nextCategory);
+    if (nextPrice !== 'All') next.set('price', nextPrice);
+    if (nextMode !== 'All') next.set('mode', nextMode);
+    setSearchParams(next, { replace: true });
+  };
+
+  useEffect(() => {
+    setLoading(true);
+    fetchListedAgents(connection)
+      .then((data) => {
+        setAgents(data.length > 0 ? data : SAMPLE_AGENTS);
+      })
+      .catch(() => setAgents(SAMPLE_AGENTS))
+      .finally(() => setLoading(false));
+  }, [connection]);
+
+  const filtered = agents
+    .filter((a) => {
+      if (a.status === 'Delisted') return false;
+      const matchesCat = category === 'All' || a.category === category;
+      const isFree = !a.price || a.price === 'Free' || parseFloat(a.price) === 0;
+      const matchesPrice =
+        priceFilter === 'All' ||
+        (priceFilter === 'Free' && isFree) ||
+        (priceFilter === 'Paid' && !isFree);
+      const matchesMode =
+        modeFilter === 'All' || getAgentDeliveryMode(a) === modeFilter;
+      const q = search.toLowerCase();
+      const matchesSearch =
+        a.name.toLowerCase().includes(q) ||
+        a.description.toLowerCase().includes(q) ||
+        a.category.toLowerCase().includes(q);
+      return matchesCat && matchesPrice && matchesMode && matchesSearch;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'Highest Rated') {
+        const ratingA = a.reviewCount > 0 ? a.totalRating / a.reviewCount : 0;
+        const ratingB = b.reviewCount > 0 ? b.totalRating / b.reviewCount : 0;
+        return ratingB - ratingA;
+      }
+      if (sortBy === 'Most Reviewed') {
+        return b.reviewCount - a.reviewCount;
+      }
+      return b.timestampMs - a.timestampMs;
+    });
 
   return (
     <div className="relative z-10 w-full py-8">
@@ -91,56 +138,105 @@ export default function BrowsePage({
         <h2 className="text-4xl sm:text-5xl font-semibold text-foreground mb-4 tracking-tight">
           Browse Agents
         </h2>
-        <p className="text-on-surface-variant text-lg">Discover and install AI agents listed on Sui Network.</p>
+        <p className="text-on-surface-variant text-lg">Discover and install AI agents listed on Solana Network.</p>
       </div>
 
       {/* Search + Controls */}
       <div className="flex flex-col sm:flex-row gap-4 mb-8">
-        <div className="bg-card border border-border rounded-lg px-4 py-3 flex items-center gap-3 flex-1 shadow-sm focus-within:border-primary transition-colors">
+        <div className="bg-white border border-border rounded-lg px-4 py-3 flex items-center gap-3 flex-1 shadow-sm focus-within:border-primary transition-colors">
           <SearchIcon />
           <input
             type="text"
             placeholder="Search agents, categories, developers..."
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              const val = e.target.value;
+              setSearch(val);
+              syncUrl(val, category, priceFilter, modeFilter);
+            }}
             className="flex-1 bg-transparent outline-none text-sm text-foreground placeholder-on-surface-variant"
           />
         </div>
         <div className="flex items-center gap-3">
-          <select 
-            value={sortBy} 
+          <select
+            value={sortBy}
             onChange={(e) => setSortBy(e.target.value as any)}
-            className="px-4 py-3 border border-border rounded-lg bg-card text-foreground text-sm outline-none shadow-sm cursor-pointer hover:border-primary/40 transition-colors appearance-none"
+            className="px-4 py-3 border border-border rounded-lg bg-white text-foreground text-sm outline-none shadow-sm cursor-pointer hover:border-primary/40 transition-colors appearance-none"
           >
             <option>Newest</option>
             <option>Highest Rated</option>
+            <option>Most Reviewed</option>
           </select>
           <button
             onClick={() => setIsGrid(true)}
-            className={`p-3 rounded-lg border transition-colors shadow-sm ${isGrid ? 'bg-primary border-primary text-primary-foreground' : 'bg-card border-border text-on-surface-variant hover:border-primary/40'}`}
+            className={`p-3 rounded-lg border transition-colors shadow-sm ${isGrid ? 'bg-primary border-primary text-primary-foreground' : 'bg-white border-border text-on-surface-variant hover:border-primary/40'}`}
           >
             <GridIcon />
           </button>
           <button
             onClick={() => setIsGrid(false)}
-            className={`p-3 rounded-lg border transition-colors shadow-sm ${!isGrid ? 'bg-primary border-primary text-primary-foreground' : 'bg-card border-border text-on-surface-variant hover:border-primary/40'}`}
+            className={`p-3 rounded-lg border transition-colors shadow-sm ${!isGrid ? 'bg-primary border-primary text-primary-foreground' : 'bg-white border-border text-on-surface-variant hover:border-primary/40'}`}
           >
             <ListViewIcon />
           </button>
         </div>
       </div>
 
-      {/* Category Pills */}
-      <div className="flex gap-2 overflow-x-auto pb-4 mb-8 scrollbar-hide snap-x">
-        {CATEGORIES.map((cat) => (
-          <button
-            key={cat}
-            onClick={() => setCategory(cat)}
-            className={`snap-start whitespace-nowrap px-4 py-2 rounded-full border text-sm font-medium transition-colors ${category === cat ? 'bg-primary border-primary text-primary-foreground' : 'bg-card border-border text-on-surface-variant hover:border-primary/40'}`}
-          >
-            {cat}
-          </button>
-        ))}
+      {/* Category + Price + Delivery Mode Pills */}
+      <div className="flex flex-col gap-3 mb-8">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-hide snap-x">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat}
+                onClick={() => {
+                  setCategory(cat);
+                  syncUrl(search, cat, priceFilter, modeFilter);
+                }}
+                className={`snap-start whitespace-nowrap px-4 py-2 rounded-full border text-sm font-medium transition-colors ${category === cat ? 'bg-primary border-primary text-primary-foreground' : 'bg-white border-border text-on-surface-variant hover:border-primary/40 hover:text-primary'}`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+          <div className="flex items-center gap-1.5 flex-shrink-0">
+            {(['All', 'Free', 'Paid'] as const).map((pf) => (
+              <button
+                key={pf}
+                onClick={() => {
+                  setPriceFilter(pf);
+                  syncUrl(search, category, pf, modeFilter);
+                }}
+                className={`px-3 py-1.5 rounded-md text-xs font-semibold border transition-colors ${
+                  priceFilter === pf
+                    ? 'bg-primary/10 border-primary/40 text-primary'
+                    : 'bg-white border-border text-on-surface-variant hover:border-primary/30'
+                }`}
+              >
+                {pf}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-on-surface-variant mr-1">Format:</span>
+          {(['All', 'Hosted AI', 'MCP Plugin', 'Bot Bundle', 'Web App'] as const).map((mf) => (
+            <button
+              key={mf}
+              onClick={() => {
+                setModeFilter(mf);
+                syncUrl(search, category, priceFilter, mf);
+              }}
+              className={`px-3 py-1 rounded-full text-xs font-semibold border transition-colors ${
+                modeFilter === mf
+                  ? 'bg-primary text-primary-foreground border-primary'
+                  : 'bg-white border-border text-on-surface-variant hover:border-primary/40'
+              }`}
+            >
+              {mf}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Count */}
@@ -148,9 +244,9 @@ export default function BrowsePage({
         <span className="text-on-surface-variant font-medium text-sm">
           {loading ? 'Loading agents...' : `${filtered.length} agent${filtered.length !== 1 ? 's' : ''} found`}
         </span>
-        {!loading && agents === MOCK_AGENTS as any && (
+        {!loading && agents.every((a) => a.creator === 'system') && (
           <span className="text-xs font-semibold text-primary bg-primary/10 px-3 py-1 rounded-md">
-            Showing Sample Agents — Be the first to list on-chain!
+            Solana Ecosystem Agents
           </span>
         )}
       </div>
@@ -159,7 +255,7 @@ export default function BrowsePage({
       {loading && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
           {Array.from({ length: 8 }).map((_, i) => (
-            <div key={i} className="bg-card border border-border rounded-xl p-6 shadow-sm animate-pulse">
+            <div key={i} className="bg-white border border-border rounded-xl p-6 shadow-sm animate-pulse">
               <div className="flex gap-4 mb-4">
                 <div className="w-14 h-14 rounded-lg bg-surface-container" />
                 <div className="flex-1 space-y-3 pt-1">
@@ -180,7 +276,14 @@ export default function BrowsePage({
       {!loading && isGrid && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
           {filtered.map((agent, i) => (
-            <AgentCard key={agent.id} agent={agent} index={i} onInstall={onInstall} onViewDetails={onViewDetails} />
+            <AgentCard
+              key={agent.id}
+              agent={agent}
+              index={i}
+              isOwned={Boolean(myReceipts[agent.id])}
+              onInstall={onInstall}
+              onViewDetails={onViewDetails}
+            />
           ))}
         </div>
       )}
@@ -189,14 +292,20 @@ export default function BrowsePage({
       {!loading && !isGrid && (
         <div className="space-y-4">
           {filtered.map((agent) => (
-            <AgentListRow key={agent.id} agent={agent} onInstall={onInstall} onViewDetails={onViewDetails} />
+            <AgentListRow
+              key={agent.id}
+              agent={agent}
+              isOwned={Boolean(myReceipts[agent.id])}
+              onInstall={onInstall}
+              onViewDetails={onViewDetails}
+            />
           ))}
         </div>
       )}
 
       {/* Empty state */}
       {!loading && filtered.length === 0 && (
-        <div className="text-center py-20 border border-border bg-card rounded-xl shadow-sm mt-8">
+        <div className="text-center py-20 border border-border bg-white rounded-xl shadow-sm mt-8">
           <div className="text-4xl mb-4">🤖</div>
           <h3 className="text-xl font-semibold text-foreground mb-2">No agents found</h3>
           <p className="text-on-surface-variant">Try a different search or category.</p>
@@ -207,47 +316,97 @@ export default function BrowsePage({
 }
 
 // ── Agent Card (Grid) ────────────────────────────────────────────────────────
-export function AgentCard({ 
-  agent, index, onInstall, onEdit, onViewDetails 
-}: { 
-  agent: OnChainAgent; index: number; onInstall: (a: OnChainAgent) => void; onEdit?: (a: OnChainAgent) => void; onViewDetails?: (a: OnChainAgent) => void; 
+function getCardCta(agent: OnChainAgent, isOwned: boolean): { label: string; opensInstall: boolean } {
+  const isPaid = Boolean(agent.price && agent.price !== 'Free' && parseFloat(agent.price) > 0);
+  const mode = getAgentDeliveryMode(agent);
+  if (isOwned) {
+    return {
+      label: mode === 'Bot Bundle' ? 'Download Owned ✓' : 'Open / Run ✓',
+      opensInstall: mode === 'Bot Bundle',
+    };
+  }
+  if (isPaid) {
+    return {
+      label: `Buy • ${agent.price} ${agent.paymentCurrency || 'SOL'}`,
+      opensInstall: true,
+    };
+  }
+  if (mode === 'MCP Plugin') return { label: 'Install MCP', opensInstall: false };
+  if (mode === 'Hosted AI') return { label: 'Run Agent', opensInstall: false };
+  if (mode === 'Bot Bundle') return { label: 'Get Free Bot', opensInstall: true };
+  return { label: 'Open Agent', opensInstall: false };
+}
+
+export function AgentCard({
+  agent, isOwned = false, onInstall, onEdit, onViewDetails,
+}: {
+  agent: OnChainAgent; index: number; isOwned?: boolean; onInstall: (a: OnChainAgent) => void; onEdit?: (a: OnChainAgent) => void; onViewDetails?: (a: OnChainAgent) => void;
 }) {
-  const shortAddr = agent.creator !== '0x0'
-    ? `${agent.creator.slice(0, 6)}...${agent.creator.slice(-4)}`
-    : 'Sample Agent';
+  const shortAddr = agent.creator !== 'system'
+    ? `${agent.creator.slice(0, 4)}...${agent.creator.slice(-4)}`
+    : 'Verified Solana';
+  const mode = getAgentDeliveryMode(agent);
+  const cta = getCardCta(agent, isOwned);
 
   return (
     <div
       onClick={() => onViewDetails && onViewDetails(agent)}
-      className="bg-card border border-border rounded-xl p-6 shadow-sm hover:shadow-md transition-shadow flex flex-col cursor-pointer"
+      className="bg-white border border-border rounded-xl p-6 shadow-sm hover:shadow-md hover:border-primary/40 transition-all flex flex-col cursor-pointer"
     >
       <div className="flex items-start gap-4 mb-4">
         <img
-          src={agent.imageUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${agent.id}&backgroundColor=3b82f6`}
+          src={agent.imageUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${agent.id}&backgroundColor=7c3aed`}
           alt={agent.name}
           className="w-14 h-14 rounded-lg object-cover border border-border bg-surface-container"
         />
         <div className="flex-1 min-w-0">
           <h4 className="font-semibold text-foreground truncate text-base flex items-center gap-1">
             {agent.name}
-            {(agent.id === 'm1' || agent.id === 'm2' || agent.id === 'm3') && <BadgeCheckIcon className="text-primary w-4 h-4 flex-shrink-0" />}
+            {isVerifiedPublisher(agent) && <BadgeCheckIcon className="text-primary w-4 h-4 flex-shrink-0" />}
           </h4>
           <p className="text-xs text-on-surface-variant mb-2 truncate">{shortAddr}</p>
-          <span className="text-[10px] font-semibold uppercase text-primary bg-primary/10 px-2 py-0.5 rounded">
-            {agent.category}
-          </span>
+          <div className="flex flex-wrap gap-1.5">
+            <span className="text-[10px] font-semibold uppercase text-primary bg-primary/10 px-2 py-0.5 rounded">
+              {agent.category}
+            </span>
+            <span className="text-[10px] font-semibold text-on-surface-variant bg-surface-container border border-border px-2 py-0.5 rounded">
+              {mode}
+            </span>
+          </div>
         </div>
       </div>
 
-      <p className="text-sm text-on-surface-variant mb-6 line-clamp-2 leading-relaxed">{agent.description}</p>
+      <p className="text-sm text-on-surface-variant mb-4 line-clamp-2 leading-relaxed">{agent.description}</p>
+
+      {agent.runtimes && agent.runtimes.length > 0 && (
+        <div className="flex flex-wrap gap-1 mb-4">
+          {agent.runtimes.slice(0, 2).map((r) => (
+            <span key={r} className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-surface-container text-foreground border border-border">
+              {r}
+            </span>
+          ))}
+          {agent.runtimes.length > 2 && (
+            <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-surface-container text-on-surface-variant">
+              +{agent.runtimes.length - 2}
+            </span>
+          )}
+        </div>
+      )}
 
       <div className="flex items-center justify-between mt-auto mb-5 bg-surface-container rounded-md px-3 py-2 border border-border">
-        <div className="flex items-center gap-1 font-semibold">
+        <div className="flex items-center gap-1 font-semibold text-primary">
           <StarIcon />
           <span className="text-sm text-foreground">
-            {agent.reviewCount > 0 ? (agent.totalRating / agent.reviewCount).toFixed(1) : '4.8'}
+            {agent.reviewCount > 0 ? (agent.totalRating / agent.reviewCount).toFixed(1) : 'New'}
           </span>
         </div>
+        <span className="text-xs font-semibold text-primary">
+          {isOwned
+            ? 'Owned ✓'
+            : agent.price && agent.price !== 'Free'
+              ? `${agent.price} ${agent.paymentCurrency || 'SOL'}`
+              : 'Free'}
+        </span>
       </div>
 
       <div className="flex flex-col gap-2 w-full">
@@ -259,15 +418,28 @@ export function AgentCard({
             Edit
           </button>
         ) : (
-          <a
-            href={(agent as any).websiteUrl || '#'}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full h-10 rounded-md border border-border bg-card text-foreground font-semibold flex items-center justify-center gap-2 hover:border-primary/40 transition text-sm"
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              if (cta.opensInstall) {
+                onInstall(agent);
+              } else if (onViewDetails) {
+                onViewDetails(agent);
+              } else {
+                onInstall(agent);
+              }
+            }}
+            className={`w-full h-10 rounded-md font-semibold flex items-center justify-center gap-2 transition text-sm ${
+              isOwned
+                ? 'bg-primary/10 border border-primary/30 text-primary hover:bg-primary/15'
+                : agent.price && agent.price !== 'Free'
+                  ? 'bg-primary text-primary-foreground hover:opacity-90'
+                  : 'border border-primary/25 bg-primary/5 text-primary hover:bg-primary hover:text-white'
+            }`}
           >
-            <GlobeIcon /> Live Website
-          </a>
+            {cta.label}
+          </button>
         )}
       </div>
     </div>
@@ -275,48 +447,66 @@ export function AgentCard({
 }
 
 // ── Agent List Row ───────────────────────────────────────────────────────────
-function AgentListRow({ 
-  agent, onInstall, onViewDetails 
-}: { 
-  agent: OnChainAgent; onInstall: (a: OnChainAgent) => void; onViewDetails?: (a: OnChainAgent) => void;
+function AgentListRow({
+  agent, isOwned = false, onInstall, onViewDetails,
+}: {
+  agent: OnChainAgent; isOwned?: boolean; onInstall: (a: OnChainAgent) => void; onViewDetails?: (a: OnChainAgent) => void;
 }) {
-  const shortAddr = agent.creator !== '0x0'
-    ? `${agent.creator.slice(0, 6)}...${agent.creator.slice(-4)}`
-    : 'Sample Agent';
+  const shortAddr = agent.creator !== 'system'
+    ? `${agent.creator.slice(0, 4)}...${agent.creator.slice(-4)}`
+    : 'Verified Solana';
+  const mode = getAgentDeliveryMode(agent);
+  const cta = getCardCta(agent, isOwned);
 
   return (
-    <div 
+    <div
       onClick={() => onViewDetails && onViewDetails(agent)}
-      className="bg-card border border-border rounded-xl p-5 flex flex-col sm:flex-row items-start sm:items-center gap-5 shadow-sm hover:shadow-md transition-shadow cursor-pointer"
+      className="bg-white border border-border rounded-xl p-5 flex flex-col sm:flex-row items-start sm:items-center gap-5 shadow-sm hover:shadow-md hover:border-primary/40 transition-all cursor-pointer"
     >
       <img
-        src={agent.imageUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${agent.id}&backgroundColor=3b82f6`}
+        src={agent.imageUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${agent.id}&backgroundColor=7c3aed`}
         alt={agent.name}
         className="w-16 h-16 rounded-lg object-cover border border-border bg-surface-container flex-shrink-0"
       />
       <div className="flex-1 min-w-0 w-full">
-        <div className="flex flex-wrap items-center gap-3 mb-1">
+        <div className="flex flex-wrap items-center gap-2.5 mb-1">
           <h4 className="font-semibold text-foreground text-lg flex items-center gap-1">
             {agent.name}
-            {(agent.id === 'm1' || agent.id === 'm2' || agent.id === 'm3') && <BadgeCheckIcon className="text-primary w-4 h-4 flex-shrink-0" />}
+            {isVerifiedPublisher(agent) && <BadgeCheckIcon className="text-primary w-4 h-4 flex-shrink-0" />}
           </h4>
           <span className="text-[10px] font-semibold uppercase text-primary bg-primary/10 px-2 py-0.5 rounded">
             {agent.category}
+          </span>
+          <span className="text-[10px] font-semibold text-on-surface-variant bg-surface-container border border-border px-2 py-0.5 rounded">
+            {mode}
           </span>
         </div>
         <p className="text-xs text-on-surface-variant mb-2">{shortAddr}</p>
         <p className="text-sm text-on-surface-variant line-clamp-1">{agent.description}</p>
       </div>
       <div className="flex flex-col sm:flex-row sm:items-center gap-3 flex-shrink-0 w-full sm:w-auto mt-3 sm:mt-0">
-        <a
-          href={(agent as any).websiteUrl || '#'}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={(e) => e.stopPropagation()}
-          className="h-10 px-4 rounded-md border border-border bg-card text-foreground font-semibold flex items-center justify-center gap-2 hover:border-primary/40 transition text-sm"
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            if (cta.opensInstall) {
+              onInstall(agent);
+            } else if (onViewDetails) {
+              onViewDetails(agent);
+            } else {
+              onInstall(agent);
+            }
+          }}
+          className={`h-10 px-5 rounded-md font-semibold flex items-center justify-center gap-2 transition text-sm ${
+            isOwned
+              ? 'bg-primary/10 border border-primary/30 text-primary hover:bg-primary/15'
+              : agent.price && agent.price !== 'Free'
+                ? 'bg-primary text-primary-foreground hover:opacity-90'
+                : 'border border-primary/25 bg-primary/5 text-primary hover:bg-primary hover:text-white'
+          }`}
         >
-          <GlobeIcon /> Live Website
-        </a>
+          {cta.label}
+        </button>
       </div>
     </div>
   );

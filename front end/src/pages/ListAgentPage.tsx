@@ -1,7 +1,21 @@
 import { useState, useRef } from 'react';
-import { Transaction } from '@mysten/sui/transactions';
-import { useCurrentAccount, useSignAndExecuteTransaction } from '@mysten/dapp-kit';
-import { PACKAGE_ID, LISTING_FEE_MIST, getPlatformStoreId } from '../lib/contract';
+import { useConnection, useWallet } from '@solana/wallet-adapter-react';
+import {
+  PaymentCurrency,
+  buildListAgentTransaction,
+  getSolscanTxUrl,
+  saveListedAgent,
+  OnChainAgent,
+} from '../lib/contract';
+import {
+  AGENT_RUNTIMES,
+  AgentBundleInfo,
+  AgentMetadataJson,
+  AgentRuntime,
+  getStorageModeLabel,
+  uploadFileToStorage,
+  uploadMetadataJson,
+} from '../lib/storage';
 
 // ── Icons ─────────────────────────────────────────────────────────────────────
 const CheckIcon = () => (
@@ -34,10 +48,18 @@ interface FormData {
   name: string;
   description: string;
   category: string;
+  version: string;
+  featuresText: string;
+  samplePromptsText: string;
+  runtimes: AgentRuntime[];
   websiteUrl: string;
+  githubUrl: string;
   appInstallUrl: string;
+  apiEndpoint: string;
+  installCommand: string;
   imageUrl: string;
   price: string;
+  paymentCurrency: PaymentCurrency;
   file: File | null;
 }
 
@@ -47,115 +69,162 @@ interface ListAgentPageProps {
 }
 
 export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentPageProps) {
-  const account = useCurrentAccount();
-  const { mutateAsync: signAndExecute } = useSignAndExecuteTransaction();
+  const { connection } = useConnection();
+  const { publicKey, sendTransaction } = useWallet();
+  const walletAddress = publicKey?.toBase58() ?? null;
 
   const [step, setStep] = useState(1); // 1 = Details, 2 = Upload, 3 = Review & Pay
   const [form, setForm] = useState<FormData>({
-    name: '', description: '', category: 'Analytics',
-    websiteUrl: '', appInstallUrl: '', imageUrl: '', price: 'Free', file: null,
+    name: '',
+    description: '',
+    category: 'Analytics',
+    version: '1.0.0',
+    featuresText: '',
+    samplePromptsText: '',
+    runtimes: ['API', 'Web App'],
+    websiteUrl: '',
+    githubUrl: '',
+    appInstallUrl: '',
+    apiEndpoint: '',
+    installCommand: '',
+    imageUrl: '',
+    price: 'Free',
+    paymentCurrency: 'SOL',
+    file: null,
   });
   const [dragOver, setDragOver] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [txResult, setTxResult] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
-  const [walrusBlobId, setWalrusBlobId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
-  const set = (key: keyof FormData, value: string | File | null) =>
+  const set = (key: keyof FormData, value: string | File | AgentRuntime[] | null) =>
     setForm((f) => ({ ...f, [key]: value }));
+
+  const toggleRuntime = (runtime: AgentRuntime) => {
+    setForm((f) => {
+      const exists = f.runtimes.includes(runtime);
+      const next = exists
+        ? f.runtimes.filter((r) => r !== runtime)
+        : [...f.runtimes, runtime];
+      return { ...f, runtimes: next.length ? next : [runtime] };
+    });
+  };
 
   // ── Step validation ──────────────────────────────────────────────────────
   const step1Valid = form.name.trim().length >= 3 && form.description.trim().length >= 10 && form.category;
-  const step2Valid = true; // file is optional (blob_id = metadata JSON)
-  const step3Valid = !!account;
 
-  // ── Upload helper for Walrus ─────────────────────────────────────────────
-  const uploadToWalrus = async (data: File | string): Promise<string> => {
-    let body: any;
-    if (data instanceof File) {
-      body = data;
-    } else {
-      body = new Blob([data], { type: 'application/json' });
-    }
-
-    const response = await fetch('https://publisher.walrus-testnet.walrus.space/v1/store?epochs=5', {
-      method: 'PUT',
-      body: body,
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to upload to Walrus network: ${response.statusText}`);
-    }
-
-    const result = await response.json();
-    const blobId = result.newlyCreated?.blobObject?.blobId ?? result.alreadyCertified?.blobId;
-    
-    if (!blobId) {
-      throw new Error('Walrus upload did not return a blob ID.');
-    }
-    
-    return blobId;
-  };
-
-  // ── Submit to chain ──────────────────────────────────────────────────────
+  // ── Submit to Solana ─────────────────────────────────────────────────────
   const handleSubmit = async () => {
-    if (!account) { onConnectWallet(); return; }
+    if (!publicKey || !walletAddress) { onConnectWallet(); return; }
     setSubmitting(true);
     setError(null);
     setUploadStatus(null);
 
     try {
-      let fileBlobId = '';
+      const imageUrl =
+        form.imageUrl.trim() ||
+        `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(form.name)}&backgroundColor=7c3aed`;
+
+      let bundle: AgentBundleInfo | undefined;
       if (form.file) {
-        setUploadStatus('Uploading agent binary file to Walrus decentralized storage...');
-        fileBlobId = await uploadToWalrus(form.file);
+        setUploadStatus(`Uploading ${form.file.name} to ${getStorageModeLabel()}...`);
+        bundle = await uploadFileToStorage(form.file);
       }
 
-      setUploadStatus('Uploading agent metadata to Walrus decentralized storage...');
-      const metadata = {
+      const features = form.featuresText
+        .split(/\r?\n|,/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const samplePrompts = form.samplePromptsText
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+
+      const metadataPayload: AgentMetadataJson = {
+        schemaVersion: '1.0.0',
+        name: form.name.trim(),
+        description: form.description.trim(),
+        category: form.category,
+        image: imageUrl,
+        version: form.version.trim() || '1.0.0',
+        paymentCurrency: form.paymentCurrency,
+        features,
+        runtimes: form.runtimes,
+        links: {
+          website: form.websiteUrl.trim() || undefined,
+          github: form.githubUrl.trim() || undefined,
+          appInstall: form.appInstallUrl.trim() || undefined,
+          apiEndpoint: form.apiEndpoint.trim() || undefined,
+        },
+        installCommand: form.installCommand.trim() || undefined,
+        samplePrompts,
+        bundle,
+        versions: [
+          {
+            version: form.version.trim() || '1.0.0',
+            notes: 'Initial release on Tusk',
+            releasedAt: new Date().toISOString(),
+          },
+        ],
+      };
+
+      setUploadStatus(`Publishing metadata JSON to ${getStorageModeLabel()}...`);
+      const metadataUri = await uploadMetadataJson(metadataPayload);
+
+      setUploadStatus('Please approve the Solana transaction in your wallet...');
+      const { transaction: tx, listingPubkey, mode } = await buildListAgentTransaction(connection, publicKey, {
         name: form.name,
         description: form.description,
-        imageUrl: form.imageUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(form.name)}&backgroundColor=3b82f6`,
-        websiteUrl: form.websiteUrl,
-        appInstallUrl: form.appInstallUrl,
-        price: form.price || 'Free',
-        fileName: form.file?.name ?? '',
-        fileBlobId: fileBlobId,
+        imageUrl,
+        metadataUri,
         category: form.category,
-      };
-      
-      const metadataBlobId = await uploadToWalrus(JSON.stringify(metadata));
-      setWalrusBlobId(metadataBlobId);
-
-      setUploadStatus('Please approve the transaction in your wallet...');
-      const tx = new Transaction();
-
-      // Split the listing fee from the gas coin
-      const [feeCoin] = tx.splitCoins(tx.gas, [LISTING_FEE_MIST]);
-
-      // Get the PlatformStore shared object ID
-      const platformStoreId = await getPlatformStoreId();
-
-      let priceMist = 0n;
-      tx.moveCall({
-        target: `${PACKAGE_ID}::store::list_agent`,
-        arguments: [
-          tx.object(platformStoreId),
-          feeCoin,
-          tx.pure.string(form.name),
-          tx.pure.string(form.description),
-          tx.pure.string(metadata.imageUrl),
-          tx.pure.string(metadataBlobId),
-          tx.pure.string(form.category),
-          tx.pure.u64(priceMist),
-        ],
+        price: form.price || 'Free',
+        paymentCurrency: form.paymentCurrency,
       });
 
-      const result = await signAndExecute({ transaction: tx });
-      const digest = 'digest' in result ? result.digest : '';
-      setTxResult(digest);
+      const signature = await sendTransaction(tx, connection);
+      setUploadStatus('Confirming transaction on Solana...');
+      await connection.confirmTransaction(signature, 'confirmed');
+
+      const newAgent: OnChainAgent = {
+        id: listingPubkey || signature,
+        listingPubkey,
+        name: form.name.trim(),
+        description: form.description.trim(),
+        imageUrl,
+        metadataUri,
+        category: form.category,
+        creator: walletAddress,
+        txSignature: signature,
+        timestampMs: Date.now(),
+        totalRating: 0,
+        reviewCount: 0,
+        websiteUrl: form.websiteUrl.trim(),
+        githubUrl: form.githubUrl.trim(),
+        appInstallUrl: form.appInstallUrl.trim(),
+        apiEndpoint: form.apiEndpoint.trim(),
+        installCommand: form.installCommand.trim(),
+        version: metadataPayload.version,
+        features,
+        samplePrompts,
+        runtimes: form.runtimes,
+        versions: metadataPayload.versions,
+        price: form.price.trim() || 'Free',
+        paymentCurrency: form.paymentCurrency,
+        status: 'Active',
+        fileDataUrl: bundle?.uri || '',
+        fileName: bundle?.fileName || '',
+        bundleSha256: bundle?.sha256,
+        source: mode === 'anchor' ? 'anchor' : 'local',
+      };
+
+      if (mode === 'memo') {
+        saveListedAgent(newAgent);
+      }
+      setTxResult(signature);
     } catch (e: any) {
       setError(e?.message ?? 'Transaction failed. Please try again.');
     } finally {
@@ -168,42 +237,26 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
   if (txResult) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-16 text-center">
-        <div className="bg-card border border-border rounded-xl p-10 shadow-sm flex flex-col items-center">
+        <div className="bg-white border border-border rounded-xl p-10 shadow-sm flex flex-col items-center">
           <div className="w-16 h-16 rounded-full bg-primary/10 text-primary flex items-center justify-center mb-6">
             <CheckIcon />
           </div>
           <h2 className="text-3xl font-semibold text-foreground mb-3">Agent Listed!</h2>
           <p className="text-on-surface-variant mb-8 text-lg">
-            Your AI agent has been successfully listed on the Sui Network marketplace with decentralized storage on Walrus.
+            Your AI agent has been successfully published on the Solana Network marketplace.
           </p>
-          <div className="w-full bg-surface-container rounded-lg border border-border p-4 mb-4 text-left">
-            <p className="text-sm font-medium text-on-surface-variant mb-1">Transaction Digest</p>
+          <div className="w-full bg-surface-container rounded-lg border border-border p-4 mb-8 text-left">
+            <p className="text-sm font-medium text-on-surface-variant mb-1">Solana Transaction Signature</p>
             <p className="text-sm text-foreground font-mono break-all">{txResult}</p>
           </div>
-          {walrusBlobId && (
-            <div className="w-full bg-surface-container rounded-lg border border-border p-4 mb-8 text-left">
-              <p className="text-sm font-medium text-on-surface-variant mb-1 flex items-center gap-2">
-                Walrus Storage Blob ID
-              </p>
-              <p className="text-sm text-foreground font-mono break-all mb-4">{walrusBlobId}</p>
-              <a
-                href={`https://aggregator.walrus-testnet.walrus.space/v1/resolve/${walrusBlobId}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-sm font-medium text-primary hover:underline flex items-center gap-1"
-              >
-                View JSON on Walrus ↗
-              </a>
-            </div>
-          )}
           <div className="w-full flex flex-col sm:flex-row gap-4">
             <a
-              href={`https://suiscan.xyz/testnet/tx/${txResult}`}
+              href={getSolscanTxUrl(txResult)}
               target="_blank"
               rel="noopener noreferrer"
-              className="flex-1 h-12 rounded-md border border-border bg-card text-foreground font-semibold flex items-center justify-center gap-2 hover:border-primary/40 transition"
+              className="flex-1 h-12 rounded-md border border-primary/30 bg-white text-primary font-semibold flex items-center justify-center gap-2 hover:bg-primary/5 transition"
             >
-              View Explorer ↗
+              View on Solscan ↗
             </a>
             <button onClick={onSuccess} className="flex-1 h-12 rounded-md bg-primary text-primary-foreground font-semibold hover:opacity-90 transition">
               Browse Agents
@@ -217,12 +270,12 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
   return (
     <div className="w-full max-w-3xl mx-auto py-8">
       {uploadStatus && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-[100] flex flex-col items-center justify-center p-6 text-center">
-          <div className="bg-card border border-border rounded-xl p-8 max-w-md w-full shadow-sm">
+        <div className="fixed inset-0 bg-white/80 backdrop-blur-sm z-[100] flex flex-col items-center justify-center p-6 text-center">
+          <div className="bg-white border border-border rounded-xl p-8 max-w-md w-full shadow-lg">
             <div className="w-12 h-12 rounded-full bg-primary/10 text-primary flex items-center justify-center mx-auto mb-4">
               <SpinnerIcon />
             </div>
-            <h4 className="text-xl font-semibold text-foreground mb-2">Walrus Storage Upload</h4>
+            <h4 className="text-xl font-semibold text-foreground mb-2">Publishing to Solana</h4>
             <p className="text-sm text-on-surface-variant animate-pulse">{uploadStatus}</p>
           </div>
         </div>
@@ -234,7 +287,7 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
           List Your Agent
         </h1>
         <p className="text-on-surface-variant text-lg">
-          Publish your AI agent on Sui Network.
+          Publish your AI agent on Solana Network.
         </p>
       </div>
 
@@ -265,11 +318,40 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
         ))}
       </div>
 
-      <div className="bg-card border border-border rounded-xl p-8 shadow-sm">
+      <div className="bg-white border border-border rounded-xl p-8 shadow-sm">
         {/* ── STEP 1: Details ── */}
         {step === 1 && (
           <div className="space-y-6">
             <h3 className="text-2xl font-semibold text-foreground mb-4">Agent Details</h3>
+
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-2">How Will Buyers Use This Agent?</label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {[
+                  { label: 'Hosted AI', desc: 'Runs via API / Chat', runtimes: ['API', 'Web App'] as AgentRuntime[] },
+                  { label: 'MCP Plugin', desc: 'For IDEs & Claude', runtimes: ['MCP', 'CLI'] as AgentRuntime[] },
+                  { label: 'Bot Bundle', desc: 'Downloadable script', runtimes: ['CLI', 'Solana Agent Kit'] as AgentRuntime[] },
+                  { label: 'Web App', desc: 'Hosted dApp URL', runtimes: ['Web App'] as AgentRuntime[] },
+                ].map((preset) => {
+                  const selected = preset.runtimes.every((r) => form.runtimes.includes(r)) && form.runtimes.length === preset.runtimes.length;
+                  return (
+                    <button
+                      type="button"
+                      key={preset.label}
+                      onClick={() => set('runtimes', preset.runtimes)}
+                      className={`p-3 rounded-lg border text-left transition-colors ${
+                        selected
+                          ? 'border-primary bg-primary/10 text-primary'
+                          : 'border-border bg-surface-container text-foreground hover:border-primary/40'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold">{preset.label}</div>
+                      <div className="text-[11px] text-on-surface-variant mt-0.5">{preset.desc}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <div>
               <label className="block text-sm font-medium text-foreground mb-1.5">Agent Name *</label>
@@ -277,7 +359,7 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
                 type="text"
                 value={form.name}
                 onChange={(e) => set('name', e.target.value)}
-                placeholder="e.g. Nexus Analytics Pro"
+                placeholder="e.g. Nexus Solana Pro"
                 className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors placeholder-on-surface-variant"
               />
             </div>
@@ -293,27 +375,112 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
               />
             </div>
 
-            <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Category *</label>
-              <select
-                value={form.category}
-                onChange={(e) => set('category', e.target.value)}
-                className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors appearance-none cursor-pointer"
-              >
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-foreground mb-1.5">Category *</label>
+                <select
+                  value={form.category}
+                  onChange={(e) => set('category', e.target.value)}
+                  className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors appearance-none cursor-pointer"
+                >
+                  {CATEGORIES.map((c) => (
+                    <option key={c} value={c}>{c}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-foreground mb-1.5">Price & Currency</label>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={form.price}
+                    onChange={(e) => set('price', e.target.value)}
+                    placeholder="Free or 0.25"
+                    className="flex-1 bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors placeholder-on-surface-variant"
+                  />
+                  <select
+                    value={form.paymentCurrency}
+                    onChange={(e) => set('paymentCurrency', e.target.value as PaymentCurrency)}
+                    className="bg-surface-container border border-border rounded-md px-3 py-3 text-sm font-semibold text-foreground focus:outline-none focus:border-primary cursor-pointer"
+                  >
+                    <option value="SOL">SOL</option>
+                    <option value="USDC">USDC</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-sm font-medium text-foreground mb-1.5">Version</label>
+                <input
+                  type="text"
+                  value={form.version}
+                  onChange={(e) => set('version', e.target.value)}
+                  placeholder="1.0.0"
+                  className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors placeholder-on-surface-variant"
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-foreground mb-1.5">Agent Image URL <span className="text-on-surface-variant">(Optional)</span></label>
+                <input
+                  type="url"
+                  value={form.imageUrl}
+                  onChange={(e) => set('imageUrl', e.target.value)}
+                  placeholder="https://example.com/agent-icon.png"
+                  className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors placeholder-on-surface-variant"
+                />
+              </div>
             </div>
 
             <div>
-              <label className="block text-sm font-medium text-foreground mb-1.5">Agent Image URL <span className="text-on-surface-variant">(Optional)</span></label>
-              <input
-                type="url"
-                value={form.imageUrl}
-                onChange={(e) => set('imageUrl', e.target.value)}
-                placeholder="https://example.com/agent-icon.png"
-                className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors placeholder-on-surface-variant"
+              <label className="block text-sm font-medium text-foreground mb-2">Supported Runtimes</label>
+              <div className="flex flex-wrap gap-2">
+                {AGENT_RUNTIMES.map((runtime) => {
+                  const active = form.runtimes.includes(runtime);
+                  return (
+                    <button
+                      type="button"
+                      key={runtime}
+                      onClick={() => toggleRuntime(runtime)}
+                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border transition-colors ${
+                        active
+                          ? 'bg-primary border-primary text-primary-foreground'
+                          : 'bg-surface-container border-border text-on-surface-variant hover:border-primary/40'
+                      }`}
+                    >
+                      {runtime}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1.5">
+                Capabilities & Features <span className="text-on-surface-variant">(Optional — one per line)</span>
+              </label>
+              <textarea
+                value={form.featuresText}
+                onChange={(e) => set('featuresText', e.target.value)}
+                placeholder={'Autonomous Jupiter swap routing\nReal-time Helius webhook triggers\nSupports MCP & CLI execution'}
+                rows={3}
+                className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors resize-none placeholder-on-surface-variant"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1.5">
+                Starter Prompts for Live Agent Chat <span className="text-on-surface-variant">(Optional — one per line)</span>
+              </label>
+              <textarea
+                value={form.samplePromptsText}
+                onChange={(e) => set('samplePromptsText', e.target.value)}
+                placeholder={'Audit my Solana wallet activity\nGenerate a weekly DCA strategy'}
+                rows={2}
+                className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors resize-none placeholder-on-surface-variant"
               />
             </div>
 
@@ -376,8 +543,47 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
                 )}
               </div>
               <p className="text-xs text-on-surface-variant mt-2">
-                * Files are stored off-chain on Walrus. The on-chain listing stores metadata only.
+                * Bundle & rich JSON metadata are stored via {getStorageModeLabel()}, and the URI is anchored on Solana (`metadata_uri`).
               </p>
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1.5">
+                GitHub Repository URL <span className="text-on-surface-variant">(Optional)</span>
+              </label>
+              <input
+                type="url"
+                value={form.githubUrl}
+                onChange={(e) => set('githubUrl', e.target.value)}
+                placeholder="https://github.com/org/my-solana-agent"
+                className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors placeholder-on-surface-variant"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1.5">
+                CLI / MCP Install Command <span className="text-on-surface-variant">(Optional)</span>
+              </label>
+              <input
+                type="text"
+                value={form.installCommand}
+                onChange={(e) => set('installCommand', e.target.value)}
+                placeholder="npx @tusk/my-agent@latest"
+                className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm font-mono text-foreground focus:outline-none focus:border-primary transition-colors placeholder-on-surface-variant"
+              />
+            </div>
+
+            <div>
+              <label className="block text-sm font-medium text-foreground mb-1.5">
+                Agent API Endpoint URL <span className="text-on-surface-variant">(Optional — enables live in-browser chat)</span>
+              </label>
+              <input
+                type="url"
+                value={form.apiEndpoint}
+                onChange={(e) => set('apiEndpoint', e.target.value)}
+                placeholder="https://api.myagent.xyz/v1/chat"
+                className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors placeholder-on-surface-variant"
+              />
             </div>
 
             <div>
@@ -401,14 +607,14 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
                 type="url"
                 value={form.appInstallUrl}
                 onChange={(e) => set('appInstallUrl', e.target.value)}
-                placeholder="https://apps.apple.com/... or https://play.google.com/..."
+                placeholder="https://apps.apple.com/... or https://github.com/..."
                 className="w-full bg-surface-container border border-border rounded-md px-4 py-3 text-sm text-foreground focus:outline-none focus:border-primary transition-colors placeholder-on-surface-variant"
               />
-              <p className="text-xs text-on-surface-variant mt-1.5">App Store, Google Play, or direct download link</p>
+              <p className="text-xs text-on-surface-variant mt-1.5">App Store, GitHub release, or direct download link</p>
             </div>
 
             <div className="flex flex-col sm:flex-row gap-4 mt-8">
-              <button onClick={() => setStep(1)} className="flex-1 h-12 rounded-md border border-border bg-card text-foreground font-semibold hover:border-primary/40 transition">
+              <button onClick={() => setStep(1)} className="flex-1 h-12 rounded-md border border-border bg-white text-foreground font-semibold hover:border-primary/40 transition">
                 Back
               </button>
               <button onClick={() => setStep(3)} className="flex-1 h-12 rounded-md bg-primary text-primary-foreground font-semibold hover:opacity-90 transition">
@@ -425,9 +631,9 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
 
             <div className="bg-surface-container border border-border rounded-lg p-5 flex flex-col sm:flex-row items-center sm:items-start gap-5">
               <img
-                src={form.imageUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(form.name)}&backgroundColor=3b82f6`}
+                src={form.imageUrl || `https://api.dicebear.com/7.x/identicon/svg?seed=${encodeURIComponent(form.name)}&backgroundColor=7c3aed`}
                 alt={form.name}
-                className="w-20 h-20 rounded-lg object-cover border border-border bg-card flex-shrink-0"
+                className="w-20 h-20 rounded-lg object-cover border border-border bg-white flex-shrink-0"
               />
               <div className="flex-1 min-w-0 text-center sm:text-left">
                 <div className="flex flex-col sm:flex-row items-center gap-3 mb-2">
@@ -440,16 +646,21 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
               </div>
             </div>
 
-            <div className="bg-card border border-border rounded-lg p-5 space-y-3">
+            <div className="bg-white border border-border rounded-lg p-5 space-y-3">
+              <SummaryRow label="Price" value={form.price === 'Free' || !form.price ? 'Free' : `${form.price} ${form.paymentCurrency}`} />
+              <SummaryRow label="Version" value={form.version || '1.0.0'} />
+              <SummaryRow label="Runtimes" value={form.runtimes.join(', ')} />
               {form.websiteUrl && <SummaryRow label="Website" value={form.websiteUrl} link />}
+              {form.githubUrl && <SummaryRow label="GitHub" value={form.githubUrl} link />}
               {form.appInstallUrl && <SummaryRow label="App Install" value={form.appInstallUrl} link />}
-              {form.file && <SummaryRow label="File" value={form.file.name} />}
+              {form.installCommand && <SummaryRow label="Install CLI" value={form.installCommand} />}
+              {form.file && <SummaryRow label="Bundle File" value={`${form.file.name} (${(form.file.size / 1024).toFixed(1)} KB)`} />}
             </div>
 
-            {!account ? (
+            {!walletAddress ? (
               <div className="bg-surface-container border border-border rounded-lg p-8 text-center">
-                <p className="text-foreground font-medium mb-4">Connect your wallet to publish.</p>
-                <button onClick={onConnectWallet} className="h-12 px-6 rounded-md border border-border bg-card text-foreground font-semibold flex items-center justify-center gap-2 mx-auto hover:border-primary/40 transition">
+                <p className="text-foreground font-medium mb-4">Connect your Solana wallet to publish.</p>
+                <button onClick={onConnectWallet} className="h-12 px-6 rounded-md border border-primary/30 bg-white text-primary font-semibold flex items-center justify-center gap-2 mx-auto hover:bg-primary/5 transition">
                   <WalletIcon /> Connect Wallet
                 </button>
               </div>
@@ -459,8 +670,8 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
                   <span className="w-3 h-3 bg-primary rounded-full animate-pulse" />
                 </div>
                 <div>
-                  <p className="text-xs font-medium text-on-surface-variant mb-0.5">Connected Wallet</p>
-                  <p className="text-sm font-mono text-foreground font-medium">{account.address.slice(0, 10)}...{account.address.slice(-6)}</p>
+                  <p className="text-xs font-medium text-on-surface-variant mb-0.5">Connected Solana Wallet</p>
+                  <p className="text-sm font-mono text-foreground font-medium">{walletAddress.slice(0, 8)}...{walletAddress.slice(-6)}</p>
                 </div>
               </div>
             )}
@@ -472,20 +683,20 @@ export default function ListAgentPage({ onConnectWallet, onSuccess }: ListAgentP
             )}
 
             <div className="flex flex-col sm:flex-row gap-4 mt-8">
-              <button onClick={() => setStep(2)} disabled={submitting} className="flex-1 h-12 rounded-md border border-border bg-card text-foreground font-semibold hover:border-primary/40 transition disabled:opacity-50">
+              <button onClick={() => setStep(2)} disabled={submitting} className="flex-1 h-12 rounded-md border border-border bg-white text-foreground font-semibold hover:border-primary/40 transition disabled:opacity-50">
                 Back
               </button>
               <button
                 onClick={handleSubmit}
-                disabled={submitting || !account}
+                disabled={submitting || !walletAddress}
                 className={`flex-[2] h-12 rounded-md font-semibold flex items-center justify-center gap-2 transition-colors ${
-                  account && !submitting ? 'bg-primary text-primary-foreground hover:opacity-90' : 'bg-surface-container text-on-surface-variant cursor-not-allowed'
+                  walletAddress && !submitting ? 'bg-primary text-primary-foreground hover:opacity-90' : 'bg-surface-container text-on-surface-variant cursor-not-allowed'
                 }`}
               >
                 {submitting ? (
                   <><SpinnerIcon /> Publishing...</>
                 ) : (
-                  <>🚀 Pay 5 SUI & Publish</>
+                  <>🚀 Publish on Solana</>
                 )}
               </button>
             </div>

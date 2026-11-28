@@ -4,54 +4,54 @@
 
 @layer base {
   :root {
-    --background: 210 40% 98%; /* very light gray/blue #F8FAFC */
-    --foreground: 222.2 84% 4.9%; /* dark slate */
+    --background: 0 0% 100%; /* crisp white #FFFFFF */
+    --foreground: 263 45% 12%; /* deep purple-slate */
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
+    --card-foreground: 263 45% 12%;
     --popover: 0 0% 100%;
-    --popover-foreground: 222.2 84% 4.9%;
-    --primary: 212 100% 48%; /* sleek blue */
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --accent: 210 40% 96.1%;
-    --accent-foreground: 222.2 47.4% 11.2%;
+    --popover-foreground: 263 45% 12%;
+    --primary: 265 84% 56%; /* vibrant Solana purple */
+    --primary-foreground: 0 0% 100%;
+    --secondary: 266 100% 97%;
+    --secondary-foreground: 263 45% 18%;
+    --muted: 266 60% 96%;
+    --muted-foreground: 263 18% 45%;
+    --accent: 266 100% 96%;
+    --accent-foreground: 265 84% 48%;
     --destructive: 0 84.2% 60.2%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 212 100% 48%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 265 38% 90%;
+    --input: 265 38% 90%;
+    --ring: 265 84% 56%;
     --radius: 0.5rem;
-    --surface-low: 210 40% 98%;
-    --surface-container: 210 40% 96%;
-    --on-surface-variant: 215.4 16.3% 46.9%;
+    --surface-low: 266 100% 98.5%;
+    --surface-container: 266 75% 96.5%;
+    --on-surface-variant: 263 18% 45%;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 4.9%;
-    --card-foreground: 210 40% 98%;
-    --popover: 222.2 84% 4.9%;
-    --popover-foreground: 210 40% 98%;
-    --primary: 212 100% 48%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --accent: 217.2 32.6% 17.5%;
-    --accent-foreground: 210 40% 98%;
+    --background: 263 45% 7%;
+    --foreground: 0 0% 100%;
+    --card: 263 40% 10%;
+    --card-foreground: 0 0% 100%;
+    --popover: 263 40% 10%;
+    --popover-foreground: 0 0% 100%;
+    --primary: 265 84% 62%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 263 32% 17%;
+    --secondary-foreground: 0 0% 100%;
+    --muted: 263 32% 17%;
+    --muted-foreground: 265 20% 70%;
+    --accent: 263 32% 17%;
+    --accent-foreground: 0 0% 100%;
     --destructive: 0 62.8% 30.6%;
-    --destructive-foreground: 210 40% 98%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 212 100% 48%;
-    --surface-low: 222.2 84% 4.9%;
-    --surface-container: 217.2 32.6% 17.5%;
-    --on-surface-variant: 215 20.2% 65.1%;
+    --destructive-foreground: 0 0% 100%;
+    --border: 263 30% 20%;
+    --input: 263 30% 20%;
+    --ring: 265 84% 62%;
+    --surface-low: 263 45% 8%;
+    --surface-container: 263 32% 14%;
+    --on-surface-variant: 265 20% 70%;
   }
 }
 
@@ -82,8 +82,57 @@
 
 /* Grid background for the hero section */
 .grid-bg-lg {
-  background-image: 
-    linear-gradient(to right, hsl(var(--border) / 0.5) 1px, transparent 1px),
-    linear-gradient(to bottom, hsl(var(--border) / 0.5) 1px, transparent 1px);
-  background-size: 6rem 6rem;
+  background-color: hsl(0 0% 100%);
+  background-image:
+    radial-gradient(ellipse 80% 55% at 50% -10%, hsl(265 84% 56% / 0.12), transparent),
+    linear-gradient(to right, hsl(265 55% 88% / 0.45) 1px, transparent 1px),
+    linear-gradient(to bottom, hsl(265 55% 88% / 0.45) 1px, transparent 1px);
+  background-size: 100% 100%, 6rem 6rem, 6rem 6rem;
+}
+
+/* Solana Wallet Adapter Purple & White overrides */
+.wallet-adapter-button-trigger {
+  background-color: hsl(var(--primary)) !important;
+  color: hsl(var(--primary-foreground)) !important;
+  border-radius: 0.375rem !important;
+  height: 2.5rem !important;
+  padding: 0 1.25rem !important;
+  font-family: "Hanken Grotesk", sans-serif !important;
+  font-size: 0.875rem !important;
+  font-weight: 600 !important;
+  transition: opacity 150ms ease !important;
+}
+
+.wallet-adapter-button-trigger:hover {
+  background-color: hsl(265 84% 50%) !important;
+}
+
+.wallet-adapter-modal-wrapper {
+  background-color: hsl(var(--card)) !important;
+  color: hsl(var(--foreground)) !important;
+  border: 1px solid hsl(var(--border)) !important;
+  border-radius: 0.75rem !important;
+  box-shadow: 0 20px 60px -15px rgba(124, 58, 237, 0.25) !important;
+}
+
+.wallet-adapter-modal-title {
+  color: hsl(var(--foreground)) !important;
+}
+
+.wallet-adapter-modal-list .wallet-adapter-button {
+  color: hsl(var(--foreground)) !important;
+  background-color: hsl(var(--surface-container)) !important;
+  border: 1px solid hsl(var(--border)) !important;
+  border-radius: 0.5rem !important;
+  margin-bottom: 0.5rem !important;
+}
+
+.wallet-adapter-modal-list .wallet-adapter-button:hover {
+  border-color: hsl(var(--primary)) !important;
+  background-color: hsl(var(--accent)) !important;
+}
+
+.wallet-adapter-modal-button-close {
+  background-color: hsl(var(--surface-container)) !important;
+  color: hsl(var(--foreground)) !important;
 }

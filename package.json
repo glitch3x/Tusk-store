@@ -1,0 +1,11 @@
+{
+  "name": "tusk-agent-store",
+  "private": true,
+  "scripts": {
+    "dev": "node scripts/start-local.mjs",
+    "start": "node scripts/start-local.mjs",
+    "build": "pnpm --dir \"front end\" run build",
+    "indexer": "pnpm --dir indexer start",
+    "frontend": "pnpm --dir \"front end\" dev"
+  }
+}

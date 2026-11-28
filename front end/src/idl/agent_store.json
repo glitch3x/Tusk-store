@@ -1,0 +1,389 @@
+{
+  "address": "Edt6K7pNGkAhkuQNtNMDVZtJtNDm8CozJJrbMHZiHKaW",
+  "metadata": {
+    "name": "agent_store",
+    "version": "0.2.0",
+    "spec": "0.1.0",
+    "description": "Tusk AI Agent Store on Solana"
+  },
+  "instructions": [
+    {
+      "name": "initialize_store",
+      "discriminator": [109, 149, 210, 214, 188, 126, 220, 140],
+      "accounts": [
+        {
+          "name": "store",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 116, 102, 111, 114, 109, 45, 115, 116, 111, 114, 101]
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        { "name": "fee_bps", "type": "u16" }
+      ]
+    },
+    {
+      "name": "list_agent",
+      "discriminator": [158, 60, 228, 0, 50, 242, 199, 221],
+      "accounts": [
+        {
+          "name": "store",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 116, 102, 111, 114, 109, 45, 115, 116, 111, 114, 101]
+              }
+            ]
+          }
+        },
+        {
+          "name": "listing",
+          "writable": true
+        },
+        {
+          "name": "creator",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        { "name": "name", "type": "string" },
+        { "name": "description", "type": "string" },
+        { "name": "image_url", "type": "string" },
+        { "name": "metadata_uri", "type": "string" },
+        { "name": "category", "type": "string" },
+        { "name": "price_amount", "type": "u64" },
+        { "name": "payment_mint", "type": { "option": "pubkey" } }
+      ]
+    },
+    {
+      "name": "update_agent",
+      "discriminator": [85, 2, 178, 9, 119, 139, 102, 164],
+      "accounts": [
+        {
+          "name": "listing",
+          "writable": true
+        },
+        {
+          "name": "creator",
+          "signer": true,
+          "relations": ["listing"]
+        }
+      ],
+      "args": [
+        { "name": "name", "type": "string" },
+        { "name": "description", "type": "string" },
+        { "name": "image_url", "type": "string" },
+        { "name": "metadata_uri", "type": "string" },
+        { "name": "price_amount", "type": "u64" },
+        { "name": "payment_mint", "type": { "option": "pubkey" } }
+      ]
+    },
+    {
+      "name": "buy_agent",
+      "discriminator": [90, 128, 182, 184, 27, 180, 122, 228],
+      "accounts": [
+        {
+          "name": "store",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 116, 102, 111, 114, 109, 45, 115, 116, 111, 114, 101]
+              }
+            ]
+          }
+        },
+        {
+          "name": "listing",
+          "writable": true
+        },
+        {
+          "name": "creator",
+          "writable": true
+        },
+        {
+          "name": "treasury",
+          "writable": true
+        },
+        {
+          "name": "receipt",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              { "kind": "const", "value": [114, 101, 99, 101, 105, 112, 116] },
+              { "kind": "account", "path": "listing" },
+              { "kind": "account", "path": "buyer" }
+            ]
+          }
+        },
+        {
+          "name": "buyer",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "buy_agent_spl",
+      "discriminator": [247, 27, 38, 179, 111, 147, 228, 226],
+      "accounts": [
+        {
+          "name": "store",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 116, 102, 111, 114, 109, 45, 115, 116, 111, 114, 101]
+              }
+            ]
+          }
+        },
+        { "name": "listing", "writable": true },
+        { "name": "mint" },
+        { "name": "buyer_token_account", "writable": true },
+        { "name": "creator_token_account", "writable": true },
+        { "name": "treasury_token_account", "writable": true },
+        {
+          "name": "receipt",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              { "kind": "const", "value": [114, 101, 99, 101, 105, 112, 116] },
+              { "kind": "account", "path": "listing" },
+              { "kind": "account", "path": "buyer" }
+            ]
+          }
+        },
+        { "name": "buyer", "writable": true, "signer": true },
+        { "name": "token_program", "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" },
+        { "name": "system_program", "address": "11111111111111111111111111111111" }
+      ],
+      "args": []
+    },
+    {
+      "name": "rate_agent",
+      "discriminator": [62, 30, 240, 125, 81, 120, 134, 78],
+      "accounts": [
+        { "name": "listing", "writable": true },
+        { "name": "receipt", "writable": true },
+        { "name": "buyer", "signer": true, "relations": ["receipt"] }
+      ],
+      "args": [
+        { "name": "score", "type": "u8" }
+      ]
+    },
+    {
+      "name": "report_listing",
+      "discriminator": [94, 151, 248, 221, 37, 65, 236, 138],
+      "accounts": [
+        { "name": "listing", "writable": true },
+        { "name": "reporter", "signer": true }
+      ],
+      "args": [
+        { "name": "reason", "type": "string" }
+      ]
+    },
+    {
+      "name": "set_listing_status",
+      "discriminator": [98, 66, 57, 95, 13, 152, 159, 154],
+      "accounts": [
+        {
+          "name": "store",
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [112, 108, 97, 116, 102, 111, 114, 109, 45, 115, 116, 111, 114, 101]
+              }
+            ]
+          }
+        },
+        { "name": "listing", "writable": true },
+        { "name": "authority", "signer": true, "relations": ["store"] }
+      ],
+      "args": [
+        {
+          "name": "status",
+          "type": { "defined": { "name": "ListingStatus" } }
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "PlatformStore",
+      "discriminator": [41, 207, 138, 126, 127, 235, 126, 1]
+    },
+    {
+      "name": "AgentListing",
+      "discriminator": [224, 156, 61, 213, 111, 100, 43, 56]
+    },
+    {
+      "name": "PurchaseReceipt",
+      "discriminator": [79, 127, 222, 137, 154, 131, 150, 134]
+    }
+  ],
+  "events": [
+    {
+      "name": "AgentListed",
+      "discriminator": [122, 167, 174, 129, 164, 138, 217, 9]
+    },
+    {
+      "name": "AgentPurchased",
+      "discriminator": [105, 99, 106, 206, 48, 212, 21, 48]
+    },
+    {
+      "name": "AgentRated",
+      "discriminator": [116, 96, 76, 234, 149, 184, 152, 63]
+    },
+    {
+      "name": "AgentFlagged",
+      "discriminator": [233, 147, 162, 100, 245, 61, 175, 85]
+    }
+  ],
+  "errors": [
+    { "code": 6000, "name": "Unauthorized", "msg": "Unauthorized action" },
+    { "code": 6001, "name": "InvalidScore", "msg": "Rating score must be between 1 and 5" },
+    { "code": 6002, "name": "InvalidReceipt", "msg": "Invalid purchase receipt" },
+    { "code": 6003, "name": "AlreadyRated", "msg": "Listing already rated by this buyer" },
+    { "code": 6004, "name": "StringTooLong", "msg": "Input exceeds maximum allowed length" },
+    { "code": 6005, "name": "FeeTooHigh", "msg": "Platform fee exceeds maximum 10%" },
+    { "code": 6006, "name": "InvalidPaymentMint", "msg": "Invalid payment mint for listing" },
+    { "code": 6007, "name": "ListingDelisted", "msg": "Listing has been delisted" }
+  ],
+  "types": [
+    {
+      "name": "ListingStatus",
+      "type": {
+        "kind": "enum",
+        "variants": [
+          { "name": "Active" },
+          { "name": "Flagged" },
+          { "name": "Delisted" }
+        ]
+      }
+    },
+    {
+      "name": "PlatformStore",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "authority", "type": "pubkey" },
+          { "name": "total_agents_listed", "type": "u64" },
+          { "name": "fee_bps", "type": "u16" },
+          { "name": "bump", "type": "u8" }
+        ]
+      }
+    },
+    {
+      "name": "AgentListing",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "id", "type": "u64" },
+          { "name": "creator", "type": "pubkey" },
+          { "name": "name", "type": "string" },
+          { "name": "description", "type": "string" },
+          { "name": "image_url", "type": "string" },
+          { "name": "metadata_uri", "type": "string" },
+          { "name": "category", "type": "string" },
+          { "name": "price_amount", "type": "u64" },
+          { "name": "payment_mint", "type": { "option": "pubkey" } },
+          { "name": "total_rating", "type": "u64" },
+          { "name": "review_count", "type": "u64" },
+          { "name": "total_purchases", "type": "u64" },
+          { "name": "total_revenue", "type": "u64" },
+          { "name": "status", "type": { "defined": { "name": "ListingStatus" } } },
+          { "name": "bump", "type": "u8" }
+        ]
+      }
+    },
+    {
+      "name": "PurchaseReceipt",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "buyer", "type": "pubkey" },
+          { "name": "listing", "type": "pubkey" },
+          { "name": "rated", "type": "bool" },
+          { "name": "bump", "type": "u8" }
+        ]
+      }
+    },
+    {
+      "name": "AgentListed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "listing", "type": "pubkey" },
+          { "name": "creator", "type": "pubkey" },
+          { "name": "name", "type": "string" },
+          { "name": "category", "type": "string" },
+          { "name": "price_amount", "type": "u64" },
+          { "name": "payment_mint", "type": { "option": "pubkey" } }
+        ]
+      }
+    },
+    {
+      "name": "AgentPurchased",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "listing", "type": "pubkey" },
+          { "name": "buyer", "type": "pubkey" },
+          { "name": "price_paid", "type": "u64" },
+          { "name": "payment_mint", "type": { "option": "pubkey" } }
+        ]
+      }
+    },
+    {
+      "name": "AgentRated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "listing", "type": "pubkey" },
+          { "name": "rater", "type": "pubkey" },
+          { "name": "score", "type": "u8" }
+        ]
+      }
+    },
+    {
+      "name": "AgentFlagged",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          { "name": "listing", "type": "pubkey" },
+          { "name": "reporter", "type": "pubkey" },
+          { "name": "reason", "type": "string" }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: tusk-agent-backend
+    runtime: node
+    rootDir: indexer
+    plan: free
+    buildCommand: pnpm install --frozen-lockfile || npm install
+    startCommand: node src/server.mjs
+    healthCheckPath: /health
+    envVars:
+      - key: SOLANA_RPC_URL
+        value: https://api.devnet.solana.com
+      - key: SOLANA_PROGRAM_ID
+        value: Edt6K7pNGkAhkuQNtNMDVZtJtNDm8CozJJrbMHZiHKaW
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: HELIUS_WEBHOOK_SECRET
+        sync: false

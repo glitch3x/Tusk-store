@@ -1,5 +1,5 @@
-build/*
-traces/*
-.trace
-.coverage*
-Pub.*.toml
+.anchor
+target
+**/*.rs.bk
+node_modules
+test-ledger

@@ -3,4 +3,6 @@ dist/
 build/
 .env
 .env.*
+!.env.example
+indexer/data/
 .DS_Store
